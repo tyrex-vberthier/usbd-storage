@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `uas` feature: the UAS Information Unit codec and command tag table
 - `transfer` feature: the `TransferBus` trait, and zero-copy data phases for `BulkOnly` (`enable_zero_copy`, `submit_data_in`, `submit_data_out`, `poll_data_transfer`) (https://github.com/apohrebniak/usbd-storage/pull/44)
 
 ### Fixed
@@ -74,4 +75,3 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [0.2.0]: https://github.com/apohrebniak/usbd-storage/releases/tag/v0.2.0
 [0.1.1]: https://github.com/apohrebniak/usbd-storage/releases/tag/v0.1.1
 [0.1.0]: https://github.com/apohrebniak/usbd-storage/releases/tag/v0.1.0
-
