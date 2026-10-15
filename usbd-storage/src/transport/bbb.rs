@@ -315,6 +315,22 @@ where
         self.cs.is_some()
     }
 
+    /// The bulk data endpoints, which the UAS alternate setting shares with this one.
+    #[cfg(feature = "uas")]
+    pub(crate) fn data_endpoints(
+        &self,
+    ) -> (&Endpoint<'alloc, Bus, In>, &Endpoint<'alloc, Bus, Out>) {
+        (&self.in_ep, &self.out_ep)
+    }
+
+    /// Clears the halt of both data pipes, which selecting an alternate setting or a
+    /// reset must do.
+    #[cfg(feature = "uas")]
+    pub(crate) fn unstall_data_pipes(&self) {
+        self.in_ep.unstall();
+        self.out_ep.unstall();
+    }
+
     fn enter_state_command_transfer(&mut self) {
         self.cs = None;
         self.left_to_transfer = 0;
