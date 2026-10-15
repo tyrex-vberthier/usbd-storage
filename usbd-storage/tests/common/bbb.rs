@@ -91,12 +91,19 @@ enum Ep {
 
 struct ControlEp {
     state: ControlState,
+    /// What the device wrote on endpoint 0 IN since the last SETUP packet
+    data_in: Vec<u8>,
+    /// Whether the device stalled endpoint 0 since the last SETUP packet, i.e. refused
+    /// the request
+    stalled: bool,
 }
 
 impl ControlEp {
     fn new() -> Self {
         Self {
             state: ControlState::SetupPending,
+            data_in: Vec::new(),
+            stalled: false,
         }
     }
 }
@@ -207,6 +214,18 @@ impl DummyUsbBus {
             panic!();
         };
         ep0.state = ControlState::SetupReceived(packet.to_vec());
+        ep0.data_in.clear();
+        ep0.stalled = false;
+    }
+
+    /// What the device answered to the last SETUP packet, or `None` when it refused it
+    #[allow(dead_code)]
+    pub fn control_response(&self) -> Option<Vec<u8>> {
+        let inner = self.inner.lock().unwrap();
+        let Ep::Control(ep0) = &inner.eps[0] else {
+            panic!();
+        };
+        (!ep0.stalled).then(|| ep0.data_in.clone())
     }
 
     pub fn read_csw(&self) -> Csw {
@@ -321,8 +340,9 @@ impl UsbBus for DummyUsbBus {
             return Err(UsbError::InvalidEndpoint);
         };
 
-        if let Ep::Bulk(ep) = ep {
-            ep.write_packet(buf);
+        match ep {
+            Ep::Bulk(ep) => ep.write_packet(buf),
+            Ep::Control(ep0) => ep0.data_in.extend_from_slice(buf),
         }
 
         Ok(buf.len())
@@ -361,8 +381,10 @@ impl UsbBus for DummyUsbBus {
 
     fn set_stalled(&self, ep_addr: EndpointAddress, stalled: bool) {
         let mut inner = self.inner.lock().unwrap();
-        if let Ep::Bulk(ep) = &mut inner.eps[ep_addr.index() as usize] {
-            ep.stalled = stalled;
+        match &mut inner.eps[ep_addr.index() as usize] {
+            Ep::Bulk(ep) => ep.stalled = stalled,
+            // sticky until the next SETUP, so an unstall cannot hide the refusal
+            Ep::Control(ep0) => ep0.stalled |= stalled,
         };
     }
 

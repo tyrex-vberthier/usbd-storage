@@ -59,6 +59,15 @@ where
         })
     }
 
+    /// The interface number the class allocated in `new`, shared by both alternate
+    /// settings.
+    ///
+    /// It is the `wIndex` of the Bulk-Only class requests the class answers on
+    /// alternate setting 0.
+    pub fn interface(&self) -> InterfaceNumber {
+        self.bot.interface()
+    }
+
     /// The active alternate setting: 0 for BOT, 1 for UAS.
     pub fn active_alt(&self) -> u8 {
         self.active_alt
@@ -438,6 +447,26 @@ mod tests {
             assert!(!bus.is_stalled(data_in), "{name}: data-in is clear");
             assert!(!bus.is_stalled(data_out), "{name}: data-out is clear");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn interface_is_the_one_the_class_answers_to() -> TestResult {
+        let (bus, mut class, other, mut device) = new_device();
+        let ours = class.interface();
+
+        assert!(ours != other, "a sibling interface is a different number");
+        assert_eq!(class.get_alt_setting(ours), Some(0), "the class owns it");
+        assert_eq!(
+            control(
+                &bus,
+                &mut device,
+                &mut class,
+                setup(0xA1, 0xFE, 0, u16::from(u8::from(ours)), 1)
+            ),
+            Some(vec![0]),
+            "GET MAX LUN for interface() is answered"
+        );
         Ok(())
     }
 

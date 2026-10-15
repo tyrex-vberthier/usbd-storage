@@ -5,8 +5,9 @@ use crate::common::bbb::{Cbw, CommandStatus, Csw, DataDirection, DummyUsbBus, se
 use crate::common::bbb::{EP_BULK_IN_ADDR, EP_BULK_OUT_ADDR};
 use crate::common::scsi::cmd_into_bytes;
 use usb_device::bus::UsbBusAllocator;
+use usb_device::class::UsbClass;
 use usb_device::class_prelude::EndpointAddress;
-use usb_device::device::{UsbDeviceBuilder, UsbVidPid};
+use usb_device::device::{UsbDevice, UsbDeviceBuilder, UsbVidPid};
 use usbd_storage::subclass::scsi::{Scsi, ScsiCommand};
 use usbd_storage::transport::bbb::BulkOnly;
 use usbd_storage::transport::bbb::CLASS_SPECIFIC_BULK_ONLY_MASS_STORAGE_RESET;
@@ -223,13 +224,96 @@ fn should_support_reset_recovery() {
     ]}
 }
 
+/// A firmware that filters or sends requests per interface reads the number the class
+/// answers to from `interface()`, so it must be the one `wIndex` has to carry. Two
+/// sibling interfaces around the class keep a hard-coded 0 or 1 from passing.
+#[test]
+fn interface_is_the_one_the_class_answers_to() {
+    let mut io_buf = [0u8; 1024];
+    let bus = DummyUsbBus::new();
+    let alloc = UsbBusAllocator::new(bus.clone());
+    let before = u8::from(alloc.interface());
+    let mut scsi = Scsi::new(&alloc, 64, 0, io_buf.as_mut_slice()).unwrap();
+    let after = u8::from(alloc.interface());
+    let mut device = UsbDeviceBuilder::new(&alloc, UsbVidPid(0xabcd, 0xabcd)).build();
+
+    let ours = u8::from(scsi.interface());
+    assert_eq!(
+        (before, ours, after),
+        (0, 1, 2),
+        "the class should hold the interface allocated between its siblings"
+    );
+
+    let get_max_lun = |index: u8| setup(0xA1, 0xFE, 0, u16::from(index), 1);
+    assert_eq!(
+        control(&bus, &mut device, &mut scsi, get_max_lun(ours)),
+        Some(vec![0]),
+        "GET MAX LUN for interface() should be answered"
+    );
+    for other in [before, after] {
+        assert_eq!(
+            control(&bus, &mut device, &mut scsi, get_max_lun(other)),
+            None,
+            "GET MAX LUN for sibling interface {other} should be refused"
+        );
+    }
+}
+
+/// [`interface_is_the_one_the_class_answers_to`], for UFI.
+#[cfg(feature = "ufi")]
+#[test]
+fn ufi_interface_is_the_one_the_class_answers_to() {
+    use usbd_storage::subclass::ufi::Ufi;
+
+    let mut io_buf = [0u8; 1024];
+    let bus = DummyUsbBus::new();
+    let alloc = UsbBusAllocator::new(bus.clone());
+    let before = u8::from(alloc.interface());
+    let mut ufi = Ufi::new(&alloc, 64, io_buf.as_mut_slice()).unwrap();
+    let after = u8::from(alloc.interface());
+    let mut device = UsbDeviceBuilder::new(&alloc, UsbVidPid(0xabcd, 0xabcd)).build();
+
+    let ours = u8::from(ufi.interface());
+    assert_eq!(
+        (before, ours, after),
+        (0, 1, 2),
+        "the class should hold the interface allocated between its siblings"
+    );
+
+    let get_max_lun = |index: u8| setup(0xA1, 0xFE, 0, u16::from(index), 1);
+    assert_eq!(
+        control(&bus, &mut device, &mut ufi, get_max_lun(ours)),
+        Some(vec![0]),
+        "GET MAX LUN for interface() should be answered"
+    );
+    for other in [before, after] {
+        assert_eq!(
+            control(&bus, &mut device, &mut ufi, get_max_lun(other)),
+            None,
+            "GET MAX LUN for sibling interface {other} should be refused"
+        );
+    }
+}
+
+/// Runs one control transfer the way a host would, and returns what the device
+/// answered on endpoint 0, or `None` when it refused the request
+fn control(
+    bus: &DummyUsbBus,
+    device: &mut UsbDevice<'_, DummyUsbBus>,
+    class: &mut dyn UsbClass<DummyUsbBus>,
+    packet: [u8; 8],
+) -> Option<Vec<u8>> {
+    bus.write_control_setup(&packet);
+    device.poll(&mut [class]);
+    bus.control_response()
+}
+
 #[cfg(feature = "transfer")]
 mod zero_copy {
     use super::*;
     use std::cell::RefCell;
     use std::collections::VecDeque;
     use usb_device::UsbError;
-    use usb_device::class::UsbClass;
     use usb_device::endpoint::EndpointAddress;
     use usbd_storage::transfer::{Rejected, Retired, TransferBus};
 
