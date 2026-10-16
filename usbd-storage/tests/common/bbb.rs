@@ -96,6 +96,8 @@ struct ControlEp {
     /// Whether the device stalled endpoint 0 since the last SETUP packet, i.e. refused
     /// the request
     stalled: bool,
+    /// A write on endpoint 0 IN waits for its completion to be reported
+    in_pending: bool,
 }
 
 impl ControlEp {
@@ -104,6 +106,7 @@ impl ControlEp {
             state: ControlState::SetupPending,
             data_in: Vec::new(),
             stalled: false,
+            in_pending: false,
         }
     }
 }
@@ -216,6 +219,7 @@ impl DummyUsbBus {
         ep0.state = ControlState::SetupReceived(packet.to_vec());
         ep0.data_in.clear();
         ep0.stalled = false;
+        ep0.in_pending = false;
     }
 
     /// What the device answered to the last SETUP packet, or `None` when it refused it
@@ -342,7 +346,10 @@ impl UsbBus for DummyUsbBus {
 
         match ep {
             Ep::Bulk(ep) => ep.write_packet(buf),
-            Ep::Control(ep0) => ep0.data_in.extend_from_slice(buf),
+            Ep::Control(ep0) => {
+                ep0.data_in.extend_from_slice(buf);
+                ep0.in_pending = true;
+            }
         }
 
         Ok(buf.len())
@@ -408,9 +415,11 @@ impl UsbBus for DummyUsbBus {
         let mut inner = self.inner.lock().unwrap();
 
         // ep0
-        let Ep::Control(ep0) = &inner.eps[0] else {
+        let Ep::Control(ep0) = &mut inner.eps[0] else {
             panic!("ep0 must be ctrl");
         };
+        ep_in_complete |= u16::from(ep0.in_pending);
+        ep0.in_pending = false;
         match ep0.state {
             ControlState::SetupReceived(_) => {
                 ep_setup |= 1;
