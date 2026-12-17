@@ -579,19 +579,24 @@ where
     fn handle_data_transfer_from_host_ending(&mut self) -> BulkOnlyTransportResult<()> {
         assert_matches!(self.state, State::DataTransferFromHostEnding);
 
-        // keep reading up to the data_residue
-        if self.left_to_transfer > 0 {
+        // Keep reading up to the data_residue, until the endpoint has nothing more. Nothing
+        // else polls the transport here: the subclass is done with the command, and a read
+        // that finds no packet is what makes some buses accept the next one.
+        while self.left_to_transfer > 0 {
             self.buf.clear(); // no one is going to read this data anyway
 
             let bytes_read = self.read_packet()?;
+            if bytes_read == 0 {
+                // A zero-length packet carries no data: wait for the next bus event rather
+                // than spin on an endpoint that keeps answering with nothing.
+                return Ok(());
+            }
             self.mark_as_transferred(bytes_read as u32);
-        } else {
-            // all data has been read
-            self.enter_state_status_transfer();
-            return self.handle_status_transfer();
         }
 
-        Ok(())
+        // All data has been read, and the host now only waits for the CSW.
+        self.enter_state_status_transfer();
+        self.handle_status_transfer()
     }
 
     fn build_csw(&mut self) -> Option<[u8; CSW_LEN]> {
@@ -1113,6 +1118,32 @@ mod tests {
     }
 
     // END: thirteen cases
+
+    #[test]
+    fn discarding_data_out_ends_with_the_csw_in_the_same_poll() {
+        // A failed command whose data the host still sends: once the last packet is in,
+        // the host only waits for the CSW, so no bus event polls the transport again.
+        const PACKETS: usize = 3;
+
+        for ps in PACKET_SIZES {
+            let len = ps as usize * PACKETS;
+            let (shared, mut bbb) = new_bbb(ps);
+            enqueue(&shared, &cbw(len as u32, Host::DataOut), ps);
+            for _ in 0..CBW_LEN.div_ceil(ps as usize) {
+                let _ = bbb.poll();
+            }
+            bbb.set_status(CommandStatus::Failed, 0);
+
+            enqueue(&shared, &vec![0xEE; len], ps);
+            let _ = bbb.poll();
+
+            let sent = shared.input.lock().unwrap().concat();
+            assert!(
+                sent.starts_with(&CSW_SIGNATURE_LE[..min(4, sent.len())]) && !sent.is_empty(),
+                "ps={ps}: no CSW after the last data packet"
+            );
+        }
+    }
 
     #[test]
     fn should_read_data_into_small_buffer() {
